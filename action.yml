@@ -18,7 +18,7 @@ inputs:
     required: false
     default: ""
   fail-on:
-    description: "When to fail the job. 'any' fails the job if any receipt or pack fails verification. 'never' reports the verdict without failing."
+    description: "When to fail the job. 'any' fails the job if any receipt or pack fails verification. 'never' reports the verdict without failing. For a required status check, use 'any': with 'never' the check never fails and blocks nothing."
     required: false
     default: "any"
 outputs:
@@ -28,13 +28,19 @@ outputs:
 runs:
   using: "composite"
   steps:
+    # This action only verifies. It never runs a sealed run, so the
+    # setup-python toolcache Python is safe here. Do not copy this
+    # install shape into a job that seals a run with runseal run:
+    # a sealing job needs the system Python shape in examples/gate.yml,
+    # or the guest run dies with exit 127. See the README runner
+    # requirements section.
     - name: Set up Python 3.12
       uses: actions/setup-python@v5
       with:
         python-version: "3.12"
     - name: Install Runseal
       shell: bash
-      run: python -m pip install "runsealtech>=0.5.16"
+      run: python -m pip install "runsealtech>=0.6.0"
     - name: Verify receipts
       id: verify
       shell: bash
