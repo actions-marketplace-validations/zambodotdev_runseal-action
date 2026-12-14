@@ -1,0 +1,67 @@
+name: Gate merge on the evidence pack
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    name: Run evals and build the evidence pack
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # REQUIRED on stock GitHub hosted Ubuntu runners. Ubuntu 24.04 and
+      # later block unprivileged user namespaces through AppArmor. Without
+      # this step the sealed run refuses with namespaces_unavailable and
+      # prints no verdict. Do not delete this step.
+      - name: Allow unprivileged namespaces for the sealed run
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # REQUIRED for the sealing job. The setup-python toolcache Python
+      # cannot be seen inside the sealed environment, so a guest run under
+      # it dies with exit 127. Install the system Python and run Runseal
+      # from a venv built on it instead. Do not replace these steps with
+      # actions/setup-python.
+      - name: Install system Python
+        run: sudo apt-get update && sudo apt-get install -y python3 python3-venv
+      - name: Install Runseal
+        run: python3 -m venv .venv && .venv/bin/python -m pip install "runsealtech>=0.6.0"
+      # One sealed run per job stays inside the free taste: 25 sealed runs
+      # per RUNSEAL_HOME, and every CI job starts with a fresh home. A job
+      # that seals more than 25 runs needs a license. Activate it before
+      # this step with: .venv/bin/runseal activate license.json
+      # Keep the license file out of the repository and load it from a
+      # secret. Verification is never capped. See the README.
+      # The grader argument is optional. Drop it if your suite has no
+      # separate grader file. The mkdir is kept on purpose: versions
+      # before 0.6.0 did not create the output directory.
+      - name: Run the eval suite (produces a receipt)
+        run: mkdir -p receipts && .venv/bin/runseal run evals/score.py --grader evals/grade.py --out receipts/score-receipt.json
+      - name: Build the evidence pack from the receipt
+        run: .venv/bin/runseal evidence-pack receipts/score-receipt.json --out evidence-pack.json
+      - name: Upload the evidence pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-pack
+          path: evidence-pack.json
+
+  verify:
+    # This job name is the required status check name: Verify the evidence
+    # pack. Require this check in branch protection, not the evals job.
+    name: Verify the evidence pack
+    needs: evals
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the evidence pack
+        uses: actions/download-artifact@v4
+        with:
+          name: evidence-pack
+          path: .
+      # fail-on: any is the gate setting. fail-on: never only reports and
+      # must never be used on the required check.
+      - name: Verify the evidence pack and gate the merge
+        uses: zambodotdev/runseal-action@v2
+        with:
+          pack: evidence-pack.json
+          fail-on: any
