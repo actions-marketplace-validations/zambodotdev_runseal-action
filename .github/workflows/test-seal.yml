@@ -1,0 +1,27 @@
+name: "Test: seal mode produces a verified receipt artifact"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  seal-a-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Write the program to seal
+        run: printf 'print("accuracy:", 3 / 4)\n' > eval_prog.py
+      - name: Seal the run with the Runseal Verify action
+        id: seal
+        uses: ./
+        with:
+          run: eval_prog.py
+          inputs: '{"suite": "self-test"}'
+          out: receipts/sealed-receipt.json
+      - name: Check the outputs and the artifact payload
+        run: |
+          test "${{ steps.seal.outputs.verdict }}" = "PASS"
+          test "${{ steps.seal.outputs.receipt }}" = "receipts/sealed-receipt.json"
+          python3 -c "import json; d = json.load(open('receipts/sealed-receipt.json')); assert d['verification_status'] == 'verified' and d['signatures'], d; print('receipt id:', d['id'])"

@@ -1,0 +1,56 @@
+name: "Test: a tampered sealed artifact fails verification"
+
+# This workflow is EXPECTED to fail. The first job seals a run with
+# the action (which uploads the receipt as an artifact); the second
+# job downloads that artifact, changes one byte of the receipt, and
+# the Runseal Verify action must fail the job on it. A red run here
+# is the action doing its job; a green run would be the bug.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  seal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Write the program to seal
+        run: printf 'print("accuracy:", 3 / 4)\n' > eval_prog.py
+      - name: Seal the run
+        uses: ./
+        with:
+          run: eval_prog.py
+          out: sealed-receipt.json
+          artifact-name: sealed-receipt
+
+  tamper-and-verify:
+    needs: seal
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the sealed receipt artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sealed-receipt
+          path: .
+      - name: Tamper one byte of the receipt
+        run: |
+          python3 - <<'PY'
+          import json
+
+          with open("sealed-receipt.json") as f:
+              doc = json.load(f)
+          cb = doc["canonical_bytes"]
+          i = len(cb) // 2
+          doc["canonical_bytes"] = cb[:i] + ("A" if cb[i] != "A" else "B") + cb[i + 1:]
+          with open("sealed-receipt.json", "w") as f:
+              json.dump(doc, f, indent=2)
+          print("tampered canonical_bytes at offset", i)
+          PY
+      - name: Verify the tampered artifact (must fail)
+        uses: ./
+        with:
+          receipt: sealed-receipt.json

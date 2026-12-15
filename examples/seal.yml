@@ -1,0 +1,43 @@
+name: Seal the eval run and keep the receipt
+
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  sealed-eval:
+    name: Run the eval suite sealed
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # One step seals the run, verifies the fresh receipt in the
+      # same job, and uploads the receipt as the runseal-receipt
+      # artifact. The action installs the system Python shape a
+      # sealed run needs; there is nothing else to set up.
+      #
+      # One sealed run per job stays inside the free taste: 25
+      # sealed runs per RUNSEAL_HOME, and every CI job starts with
+      # a fresh home. A job that seals more than 25 runs needs a
+      # license; see the README.
+      #
+      # The grader input is optional. Drop it if your suite has no
+      # separate grader file.
+      - name: Seal the eval run
+        id: seal
+        uses: zambodotdev/runseal-action@v2
+        with:
+          run: evals/score.py
+          grader: evals/grade.py
+          inputs: '{"suite": "nightly"}'
+          out: receipts/score-receipt.json
+          fail-on: any
+      # The verdict and the receipt path are outputs, so later
+      # steps (or a gate job like examples/gate.yml) can build an
+      # evidence pack from exactly the receipt this job produced.
+      - name: Show the verdict
+        run: |
+          echo "verdict: ${{ steps.seal.outputs.verdict }}"
+          echo "receipt: ${{ steps.seal.outputs.receipt }}"
