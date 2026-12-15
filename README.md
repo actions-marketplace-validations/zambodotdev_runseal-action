@@ -2,7 +2,7 @@
 
 [![Test: good receipt passes](https://github.com/zambodotdev/runseal-action/actions/workflows/test-pass.yml/badge.svg)](https://github.com/zambodotdev/runseal-action/actions/workflows/test-pass.yml)
 
-Verify [Runseal](https://runseal.tech) AER-1 receipts in CI, so a tampered, incomplete or unverifiable eval run fails the build instead of shipping quietly.
+Verify [Runseal](https://runseal.tech) AER-1 receipts in CI, so a tampered, incomplete or unverifiable eval run fails the build instead of shipping quietly. The action can also seal a run in CI: give it a program with the `run` input and it executes the program as one sealed Runseal run, verifies the fresh receipt in the same job, and uploads the receipt as a workflow artifact.
 
 Every Runseal run seals a verifiable receipt: a record that binds the code, the inputs, the environment and the outputs of the run, with an Ed25519 signature over the canonical bytes. This action checks those receipts with the same verifier anyone can run offline (`runseal verify` from the [runsealtech](https://pypi.org/project/runsealtech/) package), and fails the job when a receipt does not check out.
 
@@ -10,6 +10,7 @@ Author: Brennan Zambo
 
 ## What it does
 
+- Seal mode: executes one program (Python or JavaScript) as a sealed Runseal run in the job, verifies the fresh receipt, and uploads it as a workflow artifact.
 - Verifies one receipt, a directory of receipts, or a whole evidence pack.
 - With a pre-registered run manifest, it proves completeness: the pack must cover exactly the runs that were committed to before anything ran, no gaps and no extras.
 - Writes a verdict table to the job summary: every target, its receipt id and its PASS or FAIL verdict. For a pack it also prints the per receipt grade tally from `runseal verify-pack --tally`.
@@ -155,6 +156,40 @@ From then on, GitHub blocks the merge button on any pull request where that chec
 * `fail-on: any` is the default and the gate setting. If any receipt or the pack itself fails verification, the job fails, the check goes red, and a required check blocks the merge.
 * `fail-on: never` only reports. The job writes the verdict and the tally to the step summary and finishes green even on a FAIL verdict. Use it while you are rolling the gate out, or on a workflow that should warn without blocking. Do not use it on the required check, because a required check that never fails blocks nothing.
 
+## Seal a run in CI
+
+Seal mode runs one program as a sealed Runseal run inside the job. The action sets up the system Python shape a sealed run needs (including the AppArmor step from the runner requirements below), seals the run, verifies the fresh receipt in the same job, and uploads the receipt as a workflow artifact under the `artifact-name` input:
+
+```yaml
+name: Seal the eval run
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  sealed-eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Seal the eval run
+        id: seal
+        uses: zambodotdev/runseal-action@v2
+        with:
+          run: evals/score.py
+          grader: evals/grade.py
+          inputs: '{"suite": "nightly"}'
+          out: receipts/score-receipt.json
+```
+
+The `grader` and `inputs` inputs are optional. The step sets the `verdict` output and a `receipt` output carrying the receipt path, so a later step or a gate job can build an evidence pack from exactly the receipt this job produced. A complete example lives in [examples/seal.yml](examples/seal.yml), and [examples/gate.yml](examples/gate.yml) shows the same sealing done step by step with the receipt gated by a separate verify job.
+
+The guest program's own exit code is recorded in the receipt and is not by itself an action failure: a failing program still seals an authentic receipt, and the record states the failure. The job fails under `fail-on: any` when the run produces no receipt at all, or when the fresh receipt does not verify.
+
+Sealing counts against the same taste as every Runseal surface: the first 25 runs sealed in one RUNSEAL_HOME are free, and every CI job starts with a fresh home, so one sealed run per job never needs a license. A job that seals more than 25 runs needs one; see the free taste cap section under the gate walkthrough.
+
 ## Verify receipts without sealing in CI
 
 If receipts already exist, for example committed to the repository or produced outside CI, a single verify job is enough and neither runner requirement above applies:
@@ -200,15 +235,22 @@ Create the manifest before the runs it covers with `runseal manifest create` (de
 | `receipt` | No | | Path to a receipt JSON file, or to a directory of receipt JSON files. Every receipt found is verified. |
 | `pack` | No | | Path to a Runseal evidence pack JSON file, verified with `runseal verify-pack`. |
 | `manifest` | No | | Path to a pre-registered run manifest JSON. With receipts, an evidence pack is built against the manifest so a missing or extra run fails. With a pack, the pack must embed this manifest. |
-| `fail-on` | No | `any` | When to fail the job. `any` fails the job if any receipt or pack fails verification. `never` reports the verdict without failing. For a required status check, use `any`. |
+| `run` | No | | Seal mode: path to a program file (Python or JavaScript) to execute as one sealed Runseal run in this job. The receipt is verified in the same job and uploaded as a workflow artifact. Give either the verify inputs (`receipt`, `pack`) or this one, not both. |
+| `language` | No | | Seal mode: the program's language, `python` or `javascript`. Inferred from the file extension when empty. |
+| `inputs` | No | | Seal mode: a JSON object passed to the sealed run as its recorded inputs. |
+| `grader` | No | | Seal mode: path to a grader program file. The grader runs host-side after the guest finishes and its record is sealed into the receipt (implies the sealed-eval profile). |
+| `out` | No | `runseal-receipt.json` | Seal mode: where the receipt JSON is written, relative to the workspace. |
+| `artifact-name` | No | `runseal-receipt` | Seal mode: name of the workflow artifact the receipt is uploaded as. Empty disables the upload. |
+| `fail-on` | No | `any` | When to fail the job. `any` fails the job if any receipt or pack fails verification, or (seal mode) if the run produces no receipt or the fresh receipt fails verification. `never` reports the verdict without failing. For a required status check, use `any`. |
 
-At least one of `receipt` or `pack` is required.
+At least one of `receipt`, `pack` or `run` is required.
 
 ## Outputs
 
 | Output | Description |
 | --- | --- |
 | `verdict` | The overall verdict: `PASS` or `FAIL`. |
+| `receipt` | Seal mode: path to the sealed receipt JSON written by this job. |
 
 ## How verification works
 

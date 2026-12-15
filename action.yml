@@ -1,5 +1,5 @@
 name: "Runseal Verify"
-description: "Verify Runseal verifiable receipts and evidence packs in CI: fail the build on a tampered, incomplete or unverifiable run."
+description: "Seal a CI run into a verifiable AER-1 receipt, and verify Runseal verifiable receipts and evidence packs in CI: fail the build on a tampered, incomplete or unverifiable run."
 author: "Brennan Zambo"
 branding:
   icon: "shield"
@@ -17,31 +17,60 @@ inputs:
     description: "Path to a pre-registered run manifest JSON. With receipts, an evidence pack is built against the manifest so a missing or extra run fails. With a pack, the pack must embed this manifest."
     required: false
     default: ""
+  run:
+    description: "Seal mode: path to a program file (Python or JavaScript) to execute as one sealed Runseal run in this job. The receipt is verified in the same job and uploaded as a workflow artifact. Give either the verify inputs (receipt, pack) or this one, not both."
+    required: false
+    default: ""
+  language:
+    description: "Seal mode: the program's language, 'python' or 'javascript'. Inferred from the file extension when empty."
+    required: false
+    default: ""
+  inputs:
+    description: "Seal mode: a JSON object passed to the sealed run as its recorded inputs."
+    required: false
+    default: ""
+  grader:
+    description: "Seal mode: path to a grader program file. The grader runs host-side after the guest finishes and its record is sealed into the receipt (implies the sealed-eval profile)."
+    required: false
+    default: ""
+  out:
+    description: "Seal mode: where the receipt JSON is written, relative to the workspace."
+    required: false
+    default: "runseal-receipt.json"
+  artifact-name:
+    description: "Seal mode: name of the workflow artifact the receipt is uploaded as. Empty disables the upload."
+    required: false
+    default: "runseal-receipt"
   fail-on:
-    description: "When to fail the job. 'any' fails the job if any receipt or pack fails verification. 'never' reports the verdict without failing. For a required status check, use 'any': with 'never' the check never fails and blocks nothing."
+    description: "When to fail the job. 'any' fails the job if any receipt or pack fails verification, or (seal mode) if the run produces no receipt or the fresh receipt fails verification. 'never' reports the verdict without failing. For a required status check, use 'any': with 'never' the check never fails and blocks nothing."
     required: false
     default: "any"
 outputs:
   verdict:
     description: "Overall verdict: PASS or FAIL."
-    value: ${{ steps.verify.outputs.verdict }}
+    value: ${{ steps.verify.outputs.verdict || steps.seal.outputs.verdict }}
+  receipt:
+    description: "Seal mode: path to the sealed receipt JSON written by this job."
+    value: ${{ steps.seal.outputs.receipt }}
 runs:
   using: "composite"
   steps:
-    # This action only verifies. It never runs a sealed run, so the
-    # setup-python toolcache Python is safe here. Do not copy this
-    # install shape into a job that seals a run with runseal run:
-    # a sealing job needs the system Python shape in examples/gate.yml,
-    # or the guest run dies with exit 127. See the README runner
-    # requirements section.
+    # Verify mode. This mode only verifies; it never runs a sealed
+    # run, so the setup-python toolcache Python is safe here. Do not
+    # copy this install shape into a job that seals a run with
+    # runseal run: a sealing job needs the system Python shape of
+    # the seal steps below, or the guest run dies with exit 127.
     - name: Set up Python 3.12
+      if: inputs.run == ''
       uses: actions/setup-python@v5
       with:
         python-version: "3.12"
     - name: Install Runseal
+      if: inputs.run == ''
       shell: bash
       run: python -m pip install "runsealtech>=0.6.0"
     - name: Verify receipts
+      if: inputs.run == ''
       id: verify
       shell: bash
       env:
@@ -50,3 +79,42 @@ runs:
         RS_MANIFEST: ${{ inputs.manifest }}
         RS_FAIL_ON: ${{ inputs.fail-on }}
       run: bash "$GITHUB_ACTION_PATH/scripts/verify-v2.sh"
+    # Seal mode. The system Python shape, as in examples/gate.yml:
+    # Ubuntu 24.04 and later block unprivileged user namespaces
+    # through AppArmor, and the setup-python toolcache Python cannot
+    # be seen inside the sealed environment, so a guest run under
+    # it dies with exit 127. The venv is built on the system Python
+    # and lives outside the workspace.
+    - name: Allow unprivileged namespaces for the sealed run
+      if: inputs.run != ''
+      shell: bash
+      run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || echo "::warning::Could not relax the AppArmor user-namespace restriction; the sealed run will refuse if this runner needs it."
+    - name: Install system Python
+      if: inputs.run != ''
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y python3 python3-venv
+    - name: Install Runseal for sealing
+      if: inputs.run != ''
+      shell: bash
+      run: |
+        python3 -m venv "$RUNNER_TEMP/runseal-venv"
+        "$RUNNER_TEMP/runseal-venv/bin/python" -m pip install "runsealtech>=0.6.0"
+    - name: Seal the run and verify the receipt
+      if: inputs.run != ''
+      id: seal
+      shell: bash
+      env:
+        RS_RUN: ${{ inputs.run }}
+        RS_LANGUAGE: ${{ inputs.language }}
+        RS_INPUTS: ${{ inputs.inputs }}
+        RS_GRADER: ${{ inputs.grader }}
+        RS_OUT: ${{ inputs.out }}
+        RS_FAIL_ON: ${{ inputs.fail-on }}
+        RS_VENV: ${{ runner.temp }}/runseal-venv
+      run: bash "$GITHUB_ACTION_PATH/scripts/seal.sh"
+    - name: Upload the receipt as an artifact
+      if: inputs.run != '' && inputs.artifact-name != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.out }}
