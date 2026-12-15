@@ -33,7 +33,7 @@ Failure signature without it: the run step fails with `namespaces_unavailable` a
 
 Failure signature without it: the guest exits with exit code 127 and no receipt is written.
 
-Install the system Python and run Runseal from a venv built on it, exactly as the gate workflow below does. Do not use `actions/setup-python` in a sealing job. The action itself uses setup-python safely, because the action only verifies and never seals.
+Install the system Python and run Runseal from a venv built on it, exactly as the gate workflow below does. Do not use `actions/setup-python` in a sealing job. The action's verify mode uses setup-python safely, because verifying never enters the sealed environment; its seal mode installs the system Python shape itself, so a workflow that uses the action needs neither step in its own YAML.
 
 These two steps assume a GitHub hosted Ubuntu runner with `sudo`. On a self hosted runner, make sure the same two conditions hold by whatever means that runner allows: unprivileged user namespaces permitted, and a system Python whose library stays visible inside the sealed environment.
 
