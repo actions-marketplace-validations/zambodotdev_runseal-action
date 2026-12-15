@@ -129,7 +129,7 @@ Sealing is capped. Verification is not.
         run: .venv/bin/runseal activate license.json
 ```
 
-License allowances: Starter 500 sealed runs a month, Pro 5,000 a month, Eval unlimited. Plans and prices: https://runseal.tech/sandbox-pricing-compared
+License allowances: Starter 500 sealed runs a month, Pro 5,000 a month, Eval unlimited. Plans and prices: https://runseal.tech/sandbox-pricing-compared. Getting a license takes four steps: pay for the plan on the pricing page (Starter $12/mo, Pro $49/mo, Pro annual $490 pay once, Eval $299/mo), claim your license on the claim page https://runseal.tech/claim in the same visit (enter your plan, the email you paid with, the amount, and the transaction ID on your PayPal receipt; the license file downloads there), save the file as license.json, and activate it as above. Watched-record trial: a project's first 25 receipts can be watched free for 72 hours from enrollment, ending at 72 hours or the 25th enrolled receipt, whichever comes first; enroll by email to rambozambo@muse.ai with the subject Runseal trial enrollment; no card.
 - Local runs share one persistent `RUNSEAL_HOME`, so a suite can pass in CI and later refuse locally once the local count passes 25. That difference is the cap, not a CI fault.
 
 The gate itself is not limited to one plan. Any repository can use this action to verify a pack. What a plan changes is how many runs a single sealing job or a local install can seal before a license is needed.
