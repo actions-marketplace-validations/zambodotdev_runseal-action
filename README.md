@@ -59,6 +59,27 @@ One job runs the eval and uploads the evidence pack as an artifact. A second job
 
 Your suite needs an entry file the sealed run executes, here `evals/score.py`. The `--grader` argument is optional: keep it if you have a separate grader file such as `evals/grade.py`, and drop it if you do not. Guest code runs with no network access.
 
+Two small files are enough to start. `evals/score.py` is the program the sealed run executes; it prints its result to stdout:
+
+```python
+# evals/score.py
+print("47")
+```
+
+`evals/grade.py` is the grader. It runs on the host after the sealed run finishes, in a directory that holds `guest_result.json` (the run exit code, stdout and stderr), `guest_stdout.txt`, `guest_stderr.txt` and any files the run wrote, under `outputs/`:
+
+```python
+# evals/grade.py
+import json, sys
+with open("guest_result.json") as f:
+    result = json.load(f)
+passed = "47" in result["stdout"]
+print("PASS" if passed else "FAIL")
+sys.exit(0 if passed else 1)
+```
+
+The convention the gate reads is the grader exit code: exit 0 seals as grade PASS and any other exit code seals as grade FAIL. The printed word is for the log; the exit code is the verdict that lands in the verifiable receipt and in the pack tally.
+
 ```yaml
 name: Gate merge on the evidence pack
 
@@ -122,9 +143,13 @@ Sealing is capped. Verification is not.
 - The free package seals your first 25 runs per `RUNSEAL_HOME`. Run 26 refuses before executing, with exit code 2, and writes no receipt.
 - Verification is never capped: `verify`, `verify-pack` and this action check any number of receipts and packs on any plan, including no plan.
 - Every CI job starts with a fresh `RUNSEAL_HOME`, so every job gets its own 25 run taste. The workflow above seals one run per job and never reaches the cap.
-- A job that seals more than 25 runs in a single job, for example one sealed run per test case across a large suite, reaches the cap inside that job. That job needs a license. Load the license file from a secret, keep it out of the repository, and activate it before the run step:
+- A job that seals more than 25 runs in a single job, for example one sealed run per test case across a large suite, reaches the cap inside that job. That job needs a license. Store the license file contents as a repository secret named RUNSEAL_LICENSE, keep the file itself out of the repository, write it to license.json from the secret, and activate it before the run step:
 
 ```yaml
+      - name: Write the license file from the secret
+        env:
+          RUNSEAL_LICENSE: ${{ secrets.RUNSEAL_LICENSE }}
+        run: printf '%s' "$RUNSEAL_LICENSE" > license.json
       - name: Activate the Runseal license
         run: .venv/bin/runseal activate license.json
 ```
@@ -214,6 +239,8 @@ jobs:
           receipt: receipts
 ```
 
+The receipt input takes a directory of receipt JSON files; the receipts directory must exist in your repository (commit your receipts, or produce them in an earlier job and pass its path).
+
 A complete verify only example lives in [examples/verify.yml](examples/verify.yml). Use [examples/gate.yml](examples/gate.yml) when CI must also seal the run and gate the merge. Use the verify only example when CI only checks receipts that already exist.
 
 To verify receipts against a manifest you registered before the run:
@@ -275,7 +302,7 @@ The action installs `runsealtech>=0.6.0` and runs its verifier. Nothing is uploa
 
 ## Credit
 
-Built by Brennan Zambo, creator of Runseal and of the AER-1 receipt format (draft-zambo-aer1).
+Built by Brennan Zambo, creator of Runseal and of the AER-1 receipt format (draft-zambo-aer1-26).
 
 ## License
 
